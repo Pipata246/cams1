@@ -13,6 +13,87 @@ class SeleniumDriver {
     }
 
     /**
+     * Проверка подключения к TAPO Cloud
+     */
+    async checkConnection() {
+        try {
+            logger.info('🔍 Проверка подключения к TAPO Cloud...');
+            
+            const login = process.env.TAPO_WEB_LOGIN;
+            const password = process.env.TAPO_WEB_PASSWORD;
+            
+            if (!login || !password || login === 'your_tapo_email@example.com') {
+                logger.warn('⚠️ TAPO credentials не настроены - работа в DEMO режиме');
+                return false;
+            }
+            
+            // Пробуем инициализировать браузер
+            await this.initialize();
+            await this.close();
+            
+            logger.success('✅ TAPO Cloud доступен');
+            return true;
+            
+        } catch (error) {
+            logger.warn('⚠️ TAPO Cloud недоступен, работа в DEMO режиме', error);
+            return false;
+        }
+    }
+
+    /**
+     * Получение списка камер (обертка для getCameras)
+     */
+    async getCameraList() {
+        try {
+            // Проверяем настройки
+            const login = process.env.TAPO_WEB_LOGIN;
+            const password = process.env.TAPO_WEB_PASSWORD;
+            
+            if (!login || !password || login === 'your_tapo_email@example.com') {
+                logger.warn('⚠️ TAPO не настроен - используем DEMO данные');
+                return this.getDemoCameras();
+            }
+            
+            await this.initialize();
+            const cameras = await this.getCameras();
+            await this.close();
+            
+            return cameras;
+            
+        } catch (error) {
+            logger.warn('⚠️ Ошибка получения камер, используем DEMO данные', error);
+            return this.getDemoCameras();
+        }
+    }
+
+    /**
+     * DEMO данные камер для тестирования
+     */
+    getDemoCameras() {
+        logger.info('🎭 Используются DEMO камеры');
+        return [
+            {
+                id: 'demo_camera_1',
+                name: '🎥 Вход (DEMO)',
+                is_online: true,
+                has_archive: true
+            },
+            {
+                id: 'demo_camera_2',
+                name: '🎥 Зал (DEMO)',
+                is_online: true,
+                has_archive: true
+            },
+            {
+                id: 'demo_camera_3',
+                name: '🎥 Касса (DEMO)',
+                is_online: true,
+                has_archive: true
+            }
+        ];
+    }
+
+    /**
      * Инициализация браузера Chrome
      */
     async initialize() {

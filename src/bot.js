@@ -3,9 +3,10 @@ const TelegramBot = require('node-telegram-bot-api');
 const logger = require('./utils/logger');
 const sessionManager = require('./utils/sessionManager');
 const { saveUser, getUserStats } = require('./services/database');
-const { checkApiConnection } = require('./services/ivideon');
+const seleniumDriver = require('./services/seleniumDriver');
+const mashagptAI = require('./services/mashagptAI');
 const { getMainMenu, getDateMenu } = require('./keyboards');
-const { handleStart, handleCameraSelection, handleDateSelection, handleCount } = require('./handlers');
+const { handleStart, handleCameraSelection, handleDateSelection, handleCount, handleSyncCameras } = require('./handlers');
 
 logger.separator();
 logger.info('🚀 Запуск Telegram бота...');
@@ -21,15 +22,32 @@ const bot = new TelegramBot(process.env.TELEGRAM_BOT_TOKEN, { polling: true });
 
 logger.success('🤖 Telegram бот успешно создан');
 
-// Проверка подключения к Ivideon API
+// Проверка подключений
 (async () => {
     try {
-        await checkApiConnection();
+        logger.info('🔄 Проверка подключений...');
+        
+        // Проверяем TAPO Selenium
+        const tapoAvailable = await seleniumDriver.checkConnection();
+        if (tapoAvailable) {
+            logger.success('✅ TAPO Cloud доступен');
+        } else {
+            logger.warn('⚠️ TAPO Cloud недоступен, будет использоваться DEMO режим');
+        }
+        
+        // Проверяем MashaGPT AI
+        const aiAvailable = await mashagptAI.testConnection();
+        if (aiAvailable) {
+            logger.success('✅ MashaGPT AI подключен');
+        } else {
+            logger.warn('⚠️ MashaGPT AI недоступен, AI проверка будет отключена');
+        }
+        
         logger.info('⏳ Бот готов к работе, ожидание сообщений...');
         logger.separator();
     } catch (error) {
-        logger.error('Критическая ошибка при инициализации', error);
-        process.exit(1);
+        logger.warn('⚠️ Ошибка при проверке подключений, бот работает в ограниченном режиме', error);
+        logger.separator();
     }
 })();
 
@@ -55,6 +73,10 @@ bot.on('callback_query', async (query) => {
 
         if (data === 'select_camera') {
             await handleCameraSelection(bot, chatId);
+            
+        } else if (data === 'sync_cameras') {
+            // Синхронизация камер с TAPO Cloud
+            await handleSyncCameras(bot, chatId);
             
         } else if (data.startsWith('camera_')) {
             // Формат: camera_ID_NAME
@@ -102,23 +124,20 @@ bot.on('callback_query', async (query) => {
             await handleCount(bot, chatId, session.cameraId, session.cameraName, session.date);
             sessionManager.clearSession(chatId);
             
-        } else if (data === 'stats') {
-            const stats = await getUserStats();
-            await bot.sendMessage(
-                chatId,
-                `📊 *Статистика бота*\n\n👥 Всего пользователей: ${stats.totalUsers}`,
-                { parse_mode: 'Markdown', ...getMainMenu() }
-            );
-            
         } else if (data === 'help') {
             const helpText = `📖 *Помощь*\n\n` +
-                `Этот бот помогает подсчитывать уникальных посетителей по данным с камер.\n\n` +
+                `Этот бот помогает подсчитывать уникальных посетителей по данным с камер TAPO.\n\n` +
                 `*Как использовать:*\n` +
-                `1️⃣ Выберите камеру\n` +
-                `2️⃣ Выберите дату\n` +
-                `3️⃣ Получите результаты\n\n` +
-                `💡 *Режим работы:* DEMO\n` +
-                `Используются тестовые данные для демонстрации функционала.`;
+                `1️⃣ Нажмите "🔄 Обновить камеры" для синхронизации с TAPO Cloud\n` +
+                `2️⃣ Выберите камеру из списка\n` +
+                `3️⃣ Выберите дату для анализа\n` +
+                `4️⃣ Получите результаты с AI проверкой\n\n` +
+                `*Возможности:*\n` +
+                `• 📹 Автоматическая загрузка видео с TAPO Cloud\n` +
+                `• 🤖 Подсчет посетителей с OpenCV\n` +
+                `• 🧠 AI проверка результатов (MashaGPT)\n` +
+                `• 📊 Детальные отчеты и статистика\n\n` +
+                `💡 *Важно:* Камеры хранятся в базе данных. Обновляйте список при добавлении новых камер.`;
             
             await bot.sendMessage(chatId, helpText, {
                 parse_mode: 'Markdown',

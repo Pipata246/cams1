@@ -6,7 +6,7 @@ function getMainMenu() {
         reply_markup: {
             inline_keyboard: [
                 [{ text: '📹 Выбрать камеру', callback_data: 'select_camera' }],
-                [{ text: '📊 Статистика', callback_data: 'stats' }],
+                [{ text: '🔄 Обновить камеры', callback_data: 'sync_cameras' }],
                 [{ text: 'ℹ️ Помощь', callback_data: 'help' }]
             ]
         }

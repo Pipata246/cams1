@@ -2,6 +2,7 @@ require('dotenv').config();
 const fs = require('fs-extra');
 const path = require('path');
 const logger = require('../utils/logger');
+const { cameraExists } = require('./database');
 const seleniumDriver = require('./seleniumDriver');
 const peopleCounter = require('./peopleCounter');
 const mashagptAI = require('./mashagptAI');
@@ -47,6 +48,16 @@ class VideoProcessor {
             logger.info(`📅 Дата: ${date}`);
             logger.info(`⏰ Время: ${startTime} - ${endTime}`);
             logger.separator();
+
+            // ============ БЕЗОПАСНОСТЬ: Проверка камеры в БД ============
+            this.updateProgress(progressCallback, 2, '🔒 Проверка доступа к камере...');
+            const exists = await cameraExists(cameraId);
+            
+            if (!exists) {
+                throw new Error('Камера не найдена в базе данных. Обновите список камер.');
+            }
+
+            logger.success(`✅ Камера ${cameraId} найдена в БД`);
 
             // ============ ЭТАП 1: Инициализация Selenium ============
             this.updateProgress(progressCallback, 5, '🌐 Инициализация браузера...');

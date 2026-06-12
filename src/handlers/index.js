@@ -1,6 +1,6 @@
 const logger = require('../utils/logger');
-const { saveUser } = require('../services/database');
-const { getCameras, getCameraInfo, getCameraEvents } = require('../services/ivideon');
+const { saveUser, getCameras, syncCameras, cameraExists } = require('../services/database');
+const seleniumDriver = require('../services/seleniumDriver');
 const { getMainMenu, getCameraMenu, getDateMenu, getConfirmMenu } = require('../keyboards');
 const videoProcessor = require('../services/videoProcessor');
 
@@ -26,7 +26,7 @@ async function handleStart(bot, msg) {
             }
         }
         
-        message += '📹 Этот бот поможет вам подсчитать количество уникальных посетителей по данным с камер Ivideon.\n\n';
+        message += '📹 Этот бот поможет вам подсчитать количество уникальных посетителей по данным с камер TAPO.\n\n';
         message += 'Выберите действие:';
         
         await bot.sendMessage(chatId, message, getMainMenu());
@@ -44,8 +44,18 @@ async function handleCameraSelection(bot, chatId) {
     try {
         logger.info(`👤 Пользователь ${chatId} запросил список камер`);
         
-        // Получаем реальные камеры из Ivideon (или demo данные)
-        const cameras = await getCameras();
+        // Получаем камеры ИЗ БД (только онлайн)
+        const cameras = await getCameras(true);
+        
+        if (cameras.length === 0) {
+            await bot.sendMessage(
+                chatId,
+                '❌ Камеры не найдены в базе данных.\n\n' +
+                '💡 Нажмите "🔄 Обновить камеры" для синхронизации с TAPO Cloud.',
+                getMainMenu()
+            );
+            return;
+        }
         
         const keyboard = getCameraMenu(cameras);
         await bot.sendMessage(
@@ -54,12 +64,12 @@ async function handleCameraSelection(bot, chatId) {
             keyboard
         );
         
-        logger.success(`✅ Отправлен список из ${cameras.length} камер`);
+        logger.success(`✅ Отправлен список из ${cameras.length} камер из БД`);
     } catch (error) {
         logger.error('❌ Ошибка при получении списка камер', error);
         await bot.sendMessage(
             chatId,
-            '❌ Произошла ошибка при загрузке списка камер. Попробуйте позже.',
+            '❌ Произошла ошибка при загрузке списка камер из БД.',
             getMainMenu()
         );
     }
@@ -129,6 +139,24 @@ async function handleDateSelection(bot, chatId, date) {
 async function handleCount(bot, chatId, cameraId, cameraName, date) {
     try {
         logger.info(`🔄 Запуск подсчета: камера=${cameraId}, дата=${date}`);
+        
+        // ============ БЕЗОПАСНОСТЬ: Проверка камеры в БД ============
+        const exists = await cameraExists(cameraId);
+        
+        if (!exists) {
+            logger.warn(`⚠️ Попытка использования несуществующей камеры: ${cameraId}`);
+            await bot.sendMessage(
+                chatId,
+                '❌ *Ошибка безопасности*\n\n' +
+                'Выбранная камера не найдена в базе данных.\n\n' +
+                '💡 Нажмите "🔄 Обновить камеры" для синхронизации.',
+                {
+                    parse_mode: 'Markdown',
+                    ...getMainMenu()
+                }
+            );
+            return;
+        }
         
         // Отправляем начальное сообщение
         const progressMsg = await bot.sendMessage(
@@ -218,9 +246,96 @@ async function handleCount(bot, chatId, cameraId, cameraName, date) {
     }
 }
 
+/**
+ * Обработчик синхронизации камер с TAPO Cloud
+ */
+async function handleSyncCameras(bot, chatId) {
+    try {
+        logger.info(`👤 Пользователь ${chatId} запросил синхронизацию камер`);
+        
+        // Отправляем сообщение о начале синхронизации
+        const syncMsg = await bot.sendMessage(
+            chatId,
+            '🔄 *Синхронизация камер с TAPO Cloud...*\n\n' +
+            '⏳ Подключение к TAPO Cloud...',
+            { parse_mode: 'Markdown' }
+        );
+
+        try {
+            // Получаем камеры из TAPO Cloud через Selenium
+            await bot.editMessageText(
+                '🔄 *Синхронизация камер с TAPO Cloud...*\n\n' +
+                '📡 Загрузка списка камер...',
+                {
+                    chat_id: chatId,
+                    message_id: syncMsg.message_id,
+                    parse_mode: 'Markdown'
+                }
+            );
+
+            const camerasFromTapo = await seleniumDriver.getCameraList();
+
+            // Синхронизируем с БД
+            await bot.editMessageText(
+                '🔄 *Синхронизация камер с TAPO Cloud...*\n\n' +
+                '💾 Обновление базы данных...',
+                {
+                    chat_id: chatId,
+                    message_id: syncMsg.message_id,
+                    parse_mode: 'Markdown'
+                }
+            );
+
+            const syncResult = await syncCameras(camerasFromTapo);
+
+            if (!syncResult.success) {
+                throw new Error(syncResult.error);
+            }
+
+            // Удаляем сообщение о процессе
+            await bot.deleteMessage(chatId, syncMsg.message_id);
+
+            // Отправляем результат
+            const resultMessage = 
+                `✅ *Синхронизация завершена!*\n\n` +
+                `➕ Добавлено: ${syncResult.results.added}\n` +
+                `🔄 Обновлено: ${syncResult.results.updated}\n` +
+                `➖ Удалено: ${syncResult.results.deleted}\n\n` +
+                `📹 Всего камер в базе: ${camerasFromTapo.length}`;
+
+            await bot.sendMessage(chatId, resultMessage, {
+                parse_mode: 'Markdown',
+                ...getMainMenu()
+            });
+
+            logger.success(`✅ Синхронизация камер завершена для пользователя ${chatId}`);
+
+        } catch (error) {
+            // Удаляем сообщение о процессе
+            await bot.deleteMessage(chatId, syncMsg.message_id);
+
+            throw error;
+        }
+
+    } catch (error) {
+        logger.error('❌ Ошибка при синхронизации камер', error);
+        await bot.sendMessage(
+            chatId,
+            '❌ *Ошибка синхронизации*\n\n' +
+            `Причина: ${error.message}\n\n` +
+            '💡 Проверьте настройки TAPO Cloud в .env файле.',
+            {
+                parse_mode: 'Markdown',
+                ...getMainMenu()
+            }
+        );
+    }
+}
+
 module.exports = {
     handleStart,
     handleCameraSelection,
     handleDateSelection,
-    handleCount
+    handleCount,
+    handleSyncCameras
 };

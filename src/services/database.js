@@ -133,10 +133,210 @@ async function getUserStats() {
     }
 }
 
+// ============================================
+// МЕТОДЫ ДЛЯ РАБОТЫ С КАМЕРАМИ
+// ============================================
+
+/**
+ * Синхронизация камер из TAPO Cloud в БД
+ * @param {Array} camerasFromTapo - Массив камер из TAPO Cloud
+ * @returns {Promise<Object>} Результат синхронизации
+ */
+async function syncCameras(camerasFromTapo) {
+    try {
+        console.log(`🔄 Синхронизация ${camerasFromTapo.length} камер с БД...`);
+        
+        const results = {
+            added: 0,
+            updated: 0,
+            deleted: 0,
+            errors: []
+        };
+
+        // Получаем текущие камеры из БД
+        const { data: dbCameras, error: selectError } = await supabaseAdmin
+            .from('cameras')
+            .select('id');
+
+        if (selectError) throw selectError;
+
+        const dbCameraIds = new Set(dbCameras.map(c => c.id));
+        const tapoCameraIds = new Set(camerasFromTapo.map(c => c.id));
+
+        // Обрабатываем каждую камеру из TAPO
+        for (const camera of camerasFromTapo) {
+            try {
+                const cameraData = {
+                    id: camera.id,
+                    name: camera.name,
+                    is_online: camera.is_online !== false,
+                    has_archive: camera.has_archive !== false,
+                    last_sync_at: new Date().toISOString()
+                };
+
+                if (dbCameraIds.has(camera.id)) {
+                    // Обновляем существующую камеру
+                    const { error } = await supabaseAdmin
+                        .from('cameras')
+                        .update(cameraData)
+                        .eq('id', camera.id);
+
+                    if (error) throw error;
+                    results.updated++;
+                } else {
+                    // Добавляем новую камеру
+                    const { error } = await supabaseAdmin
+                        .from('cameras')
+                        .insert([cameraData]);
+
+                    if (error) throw error;
+                    results.added++;
+                }
+            } catch (error) {
+                results.errors.push(`Ошибка для камеры ${camera.id}: ${error.message}`);
+            }
+        }
+
+        // Удаляем камеры, которых больше нет в TAPO
+        for (const dbCameraId of dbCameraIds) {
+            if (!tapoCameraIds.has(dbCameraId)) {
+                try {
+                    const { error } = await supabaseAdmin
+                        .from('cameras')
+                        .delete()
+                        .eq('id', dbCameraId);
+
+                    if (error) throw error;
+                    results.deleted++;
+                } catch (error) {
+                    results.errors.push(`Ошибка при удалении камеры ${dbCameraId}: ${error.message}`);
+                }
+            }
+        }
+
+        console.log(`✅ Синхронизация завершена: +${results.added}, ~${results.updated}, -${results.deleted}`);
+        
+        return {
+            success: true,
+            results
+        };
+
+    } catch (error) {
+        console.error('❌ Ошибка при синхронизации камер:', error.message);
+        return {
+            success: false,
+            error: error.message
+        };
+    }
+}
+
+/**
+ * Получение списка камер из БД
+ * @param {boolean} onlineOnly - Только онлайн камеры
+ * @returns {Promise<Array>} Массив камер
+ */
+async function getCameras(onlineOnly = false) {
+    try {
+        let query = supabase
+            .from('cameras')
+            .select('*')
+            .order('name', { ascending: true });
+
+        if (onlineOnly) {
+            query = query.eq('is_online', true);
+        }
+
+        const { data, error } = await query;
+
+        if (error) throw error;
+
+        return data || [];
+    } catch (error) {
+        console.error('❌ Ошибка при получении камер из БД:', error.message);
+        return [];
+    }
+}
+
+/**
+ * Получение информации о камере по ID
+ * @param {string} cameraId - ID камеры
+ * @returns {Promise<Object|null>} Данные камеры
+ */
+async function getCamera(cameraId) {
+    try {
+        const { data, error } = await supabase
+            .from('cameras')
+            .select('*')
+            .eq('id', cameraId)
+            .single();
+
+        if (error) throw error;
+
+        return data;
+    } catch (error) {
+        console.error(`❌ Ошибка при получении камеры ${cameraId}:`, error.message);
+        return null;
+    }
+}
+
+/**
+ * Проверка существования камеры
+ * @param {string} cameraId - ID камеры
+ * @returns {Promise<boolean>} Существует ли камера
+ */
+async function cameraExists(cameraId) {
+    try {
+        const { data, error } = await supabase
+            .from('cameras')
+            .select('id')
+            .eq('id', cameraId)
+            .single();
+
+        if (error && error.code !== 'PGRST116') {
+            throw error;
+        }
+
+        return !!data;
+    } catch (error) {
+        console.error(`❌ Ошибка при проверке камеры ${cameraId}:`, error.message);
+        return false;
+    }
+}
+
+/**
+ * Получение времени последней синхронизации
+ * @returns {Promise<Date|null>} Время последней синхронизации
+ */
+async function getLastSyncTime() {
+    try {
+        const { data, error } = await supabase
+            .from('cameras')
+            .select('last_sync_at')
+            .order('last_sync_at', { ascending: false })
+            .limit(1)
+            .single();
+
+        if (error && error.code !== 'PGRST116') {
+            throw error;
+        }
+
+        return data ? new Date(data.last_sync_at) : null;
+    } catch (error) {
+        console.error('❌ Ошибка при получении времени синхронизации:', error.message);
+        return null;
+    }
+}
+
 module.exports = {
     supabase,
     supabaseAdmin,
     saveUser,
     getUser,
-    getUserStats
+    getUserStats,
+    // Методы для камер
+    syncCameras,
+    getCameras,
+    getCamera,
+    cameraExists,
+    getLastSyncTime
 };

@@ -10,7 +10,7 @@ class MashaGPTService {
     constructor() {
         this.apiKey = process.env.MASHAGPT_API_KEY;
         this.endpoint = process.env.MASHAGPT_ENDPOINT;
-        this.model = process.env.MASHAGPT_MODEL || 'gemini-1.5-flash';
+        this.model = process.env.MASHAGPT_MODEL || 'gemini-3-flash';
         this.enabled = process.env.AI_VERIFICATION_ENABLED === 'true';
 
         if (!this.apiKey || !this.endpoint) {
