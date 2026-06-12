@@ -5,9 +5,8 @@ function getMainMenu() {
     return {
         reply_markup: {
             inline_keyboard: [
-                [{ text: '📹 Выбрать камеру', callback_data: 'select_camera' }],
-                [{ text: '🔄 Обновить камеры', callback_data: 'sync_cameras' }],
-                [{ text: 'ℹ️ Помощь', callback_data: 'help' }]
+                [{ text: '🔄 Обновить камеры из TAPO', callback_data: 'sync_cameras' }],
+                [{ text: '📹 Показать камеры из БД', callback_data: 'show_cameras' }]
             ]
         }
     };

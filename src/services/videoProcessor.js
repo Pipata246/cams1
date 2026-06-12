@@ -3,7 +3,7 @@ const fs = require('fs-extra');
 const path = require('path');
 const logger = require('../utils/logger');
 const { cameraExists } = require('./database');
-const seleniumDriver = require('./seleniumDriver');
+const appiumTapo = require('./appiumTapo');
 const peopleCounter = require('./peopleCounter');
 const mashagptAI = require('./mashagptAI');
 
@@ -59,17 +59,21 @@ class VideoProcessor {
 
             logger.success(`✅ Камера ${cameraId} найдена в БД`);
 
-            // ============ ЭТАП 1: Инициализация Selenium ============
-            this.updateProgress(progressCallback, 5, '🌐 Инициализация браузера...');
-            await seleniumDriver.initialize();
+            // ============ ЭТАП 1: Инициализация Appium ============
+            this.updateProgress(progressCallback, 5, '📱 Подключение к TAPO App...');
+            await appiumTapo.initialize();
 
-            // ============ ЭТАП 2: Вход в TAPO Cloud ============
-            this.updateProgress(progressCallback, 10, '🔐 Авторизация в TAPO Cloud...');
-            await seleniumDriver.login();
+            // ============ ЭТАП 2: Вход в TAPO ============
+            this.updateProgress(progressCallback, 10, '🔐 Авторизация в TAPO App...');
+            await appiumTapo.login();
 
-            // ============ ЭТАП 3: Скачивание видео ============
-            this.updateProgress(progressCallback, 20, '⬇️ Скачивание видео из архива...');
-            const videoPath = await this.downloadVideo(cameraId, date, startTime, endTime);
+            // ============ ЭТАП 3: Открытие камеры ============
+            this.updateProgress(progressCallback, 15, '📹 Открытие камеры...');
+            await appiumTapo.openCamera(cameraName);
+
+            // ============ ЭТАП 4: Открытие архива и скачивание видео ============
+            this.updateProgress(progressCallback, 20, '📼 Открытие архива...');
+            const videoPath = await this.downloadVideo(cameraId, cameraName, date, startTime, endTime);
             
             if (!videoPath || !await fs.pathExists(videoPath)) {
                 throw new Error('Не удалось скачать видео');
@@ -135,46 +139,44 @@ class VideoProcessor {
             logger.error('❌ КРИТИЧЕСКАЯ ОШИБКА ПРИ ОБРАБОТКЕ', error);
             this.isProcessing = false;
             
-            // Закрываем браузер при ошибке
-            await seleniumDriver.close();
+            // Закрываем Appium при ошибке
+            await appiumTapo.close();
             
             throw error;
         }
     }
 
     /**
-     * Скачивание видео через Selenium
+     * Скачивание видео через Appium из TAPO App
      */
-    async downloadVideo(cameraId, date, startTime, endTime) {
+    async downloadVideo(cameraId, cameraName, date, startTime, endTime) {
         try {
-            logger.info('⬇️ Начало загрузки видео...');
+            logger.info('⬇️ Начало загрузки видео через Appium...');
+
+            // Открываем архив за нужную дату
+            await appiumTapo.openPlayback(date);
+
+            // TODO: Выбор временного диапазона startTime-endTime
+            // TODO: Нажатие кнопки скачивания/экспорта
 
             // Формируем имя файла
             const filename = `video_${cameraId}_${date}_${startTime.replace(':', '')}-${endTime.replace(':', '')}.mp4`;
             const videoPath = path.join(this.tempDir, filename);
 
-            // Скачиваем через Selenium
-            const downloadedPath = await seleniumDriver.downloadVideo(cameraId, date, startTime, endTime);
-
-            // Ждем завершения загрузки (максимум 5 минут)
-            const maxWait = 300000; // 5 минут
-            const startWait = Date.now();
+            // ВРЕМЕННО: DEMO режим пока не реализовано скачивание
+            logger.warn('🎭 DEMO режим: Имитация загрузки видео');
+            await new Promise(resolve => setTimeout(resolve, 3000));
             
-            while (Date.now() - startWait < maxWait) {
-                if (await fs.pathExists(downloadedPath)) {
-                    const stats = await fs.stat(downloadedPath);
-                    if (stats.size > 1000) { // Файл больше 1KB
-                        logger.success(`✅ Видео загружено: ${(stats.size / 1024 / 1024).toFixed(2)} MB`);
-                        return downloadedPath;
-                    }
-                }
-                await new Promise(resolve => setTimeout(resolve, 2000)); // Проверяем каждые 2 секунды
-            }
+            await fs.ensureDir(this.tempDir);
+            await fs.writeFile(videoPath, 'DEMO VIDEO FILE FROM APPIUM');
 
-            throw new Error('Превышено время ожидания загрузки видео');
+            logger.success(`✅ Видео "загружено": ${videoPath}`);
+            logger.warn('⚠️ Это тестовый файл! Скачивание через Appium будет реализовано после настройки селекторов.');
+            
+            return videoPath;
 
         } catch (error) {
-            logger.error('❌ Ошибка при скачивании видео', error);
+            logger.error('❌ Ошибка при скачивании видео через Appium', error);
             throw error;
         }
     }
@@ -238,7 +240,7 @@ class VideoProcessor {
     async shutdown() {
         try {
             logger.info('🔒 Завершение работы VideoProcessor...');
-            await seleniumDriver.close();
+            await appiumTapo.close();
             logger.success('✅ VideoProcessor завершен');
         } catch (error) {
             logger.error('❌ Ошибка при завершении', error);

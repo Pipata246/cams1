@@ -1,0 +1,24 @@
+name: tapo-bot
+
+services:
+  # Android эмулятор + Appium в Docker (headless, для VPS/Windows)
+  android-emulator:
+    image: budtmo/docker-android:emulator_11.0
+    privileged: true
+    ports:
+      - "4723:4723"  # Appium Server
+      - "5555:5555"  # ADB
+      - "6080:6080"  # noVNC (веб-интерфейс)
+    environment:
+      - EMULATOR_DEVICE=Samsung Galaxy S10
+      - WEB_VNC=true
+      - APPIUM=true
+      - CONNECT_TO_GRID=false
+      - RELAXED_SECURITY=true
+    volumes:
+      - ./temp:/root/tmp
+    restart: unless-stopped
+
+networks:
+  default:
+    name: tapo-network

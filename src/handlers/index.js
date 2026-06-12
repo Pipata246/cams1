@@ -1,6 +1,6 @@
 const logger = require('../utils/logger');
 const { saveUser, getCameras, syncCameras, cameraExists } = require('../services/database');
-const seleniumDriver = require('../services/seleniumDriver');
+const appiumTapo = require('../services/appiumTapo');
 const { getMainMenu, getCameraMenu, getDateMenu, getConfirmMenu } = require('../keyboards');
 const videoProcessor = require('../services/videoProcessor');
 
@@ -247,7 +247,7 @@ async function handleCount(bot, chatId, cameraId, cameraName, date) {
 }
 
 /**
- * Обработчик синхронизации камер с TAPO Cloud
+ * Обработчик синхронизации камер с TAPO через Appium
  */
 async function handleSyncCameras(bot, chatId) {
     try {
@@ -256,16 +256,16 @@ async function handleSyncCameras(bot, chatId) {
         // Отправляем сообщение о начале синхронизации
         const syncMsg = await bot.sendMessage(
             chatId,
-            '🔄 *Синхронизация камер с TAPO Cloud...*\n\n' +
-            '⏳ Подключение к TAPO Cloud...',
+            '🔄 *Синхронизация камер с TAPO...*\n\n' +
+            '⏳ Подключение через Appium...',
             { parse_mode: 'Markdown' }
         );
 
         try {
-            // Получаем камеры из TAPO Cloud через Selenium
+            // Проверяем доступность Appium
             await bot.editMessageText(
-                '🔄 *Синхронизация камер с TAPO Cloud...*\n\n' +
-                '📡 Загрузка списка камер...',
+                '🔄 *Синхронизация камер с TAPO...*\n\n' +
+                '📱 Проверка Appium и эмулятора...',
                 {
                     chat_id: chatId,
                     message_id: syncMsg.message_id,
@@ -273,11 +273,49 @@ async function handleSyncCameras(bot, chatId) {
                 }
             );
 
-            const camerasFromTapo = await seleniumDriver.getCameraList();
+            // Пробуем получить камеры через Appium
+            let camerasFromTapo;
+            try {
+                await bot.editMessageText(
+                    '🔄 *Синхронизация камер с TAPO...*\n\n' +
+                    '📡 Загрузка списка камер из приложения...',
+                    {
+                        chat_id: chatId,
+                        message_id: syncMsg.message_id,
+                        parse_mode: 'Markdown'
+                    }
+                );
+
+                camerasFromTapo = await appiumTapo.getCameraList();
+                
+            } catch (appiumError) {
+                logger.warn('⚠️ Appium недоступен, используем DEMO данные', appiumError);
+                
+                // Appium недоступен - показываем инструкцию
+                await bot.deleteMessage(chatId, syncMsg.message_id);
+                
+                await bot.sendMessage(
+                    chatId,
+                    '⚠️ *Appium не настроен*\n\n' +
+                    '📋 Для работы с реальными камерами нужно:\n\n' +
+                    '1️⃣ Установить эмулятор (BlueStacks/LDPlayer)\n' +
+                    '2️⃣ Установить TAPO App в эмуляторе\n' +
+                    '3️⃣ Войти в TAPO вручную ОДИН РАЗ\n' +
+                    '4️⃣ Установить Appium Server: `npm install -g appium`\n' +
+                    '5️⃣ Запустить Appium: `appium`\n' +
+                    '6️⃣ Перезапустить бота\n\n' +
+                    '📖 Подробная инструкция: `APPIUM_SETUP.md`\n\n' +
+                    '🎭 Пока используются DEMO данные',
+                    { parse_mode: 'Markdown' }
+                );
+
+                // Синхронизируем DEMO камеры
+                camerasFromTapo = appiumTapo.getDemoCameras();
+            }
 
             // Синхронизируем с БД
             await bot.editMessageText(
-                '🔄 *Синхронизация камер с TAPO Cloud...*\n\n' +
+                '🔄 *Синхронизация камер с TAPO...*\n\n' +
                 '💾 Обновление базы данных...',
                 {
                     chat_id: chatId,
@@ -296,12 +334,14 @@ async function handleSyncCameras(bot, chatId) {
             await bot.deleteMessage(chatId, syncMsg.message_id);
 
             // Отправляем результат
+            const isDemoMode = camerasFromTapo[0]?.id?.startsWith('demo_');
             const resultMessage = 
                 `✅ *Синхронизация завершена!*\n\n` +
                 `➕ Добавлено: ${syncResult.results.added}\n` +
                 `🔄 Обновлено: ${syncResult.results.updated}\n` +
                 `➖ Удалено: ${syncResult.results.deleted}\n\n` +
-                `📹 Всего камер в базе: ${camerasFromTapo.length}`;
+                `📹 Всего камер в базе: ${camerasFromTapo.length}\n\n` +
+                (isDemoMode ? '🎭 *Режим: DEMO*\n💡 Настройте Appium для реальных камер' : '✅ *Режим: РЕАЛЬНЫЕ КАМЕРЫ*');
 
             await bot.sendMessage(chatId, resultMessage, {
                 parse_mode: 'Markdown',
@@ -312,7 +352,11 @@ async function handleSyncCameras(bot, chatId) {
 
         } catch (error) {
             // Удаляем сообщение о процессе
-            await bot.deleteMessage(chatId, syncMsg.message_id);
+            try {
+                await bot.deleteMessage(chatId, syncMsg.message_id);
+            } catch (e) {
+                // Игнорируем ошибку удаления
+            }
 
             throw error;
         }
@@ -323,7 +367,10 @@ async function handleSyncCameras(bot, chatId) {
             chatId,
             '❌ *Ошибка синхронизации*\n\n' +
             `Причина: ${error.message}\n\n` +
-            '💡 Проверьте настройки TAPO Cloud в .env файле.',
+            '💡 Проверьте:\n' +
+            '- Appium Server запущен\n' +
+            '- Эмулятор запущен\n' +
+            '- TAPO App установлен',
             {
                 parse_mode: 'Markdown',
                 ...getMainMenu()

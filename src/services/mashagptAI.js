@@ -1,6 +1,5 @@
 require('dotenv').config();
 const axios = require('axios');
-const cv = require('opencv4nodejs');
 const logger = require('../utils/logger');
 
 /**
@@ -279,6 +278,7 @@ class MashaGPTService {
      */
     async frameToBase64(cvFrame) {
         try {
+            const cv = require('@u4/opencv4nodejs');
             // Кодируем в JPEG
             const buffer = cv.imencode('.jpg', cvFrame, [cv.IMWRITE_JPEG_QUALITY, 85]);
             return buffer.toString('base64');
