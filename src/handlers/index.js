@@ -2,6 +2,7 @@ const logger = require('../utils/logger');
 const { saveUser } = require('../services/database');
 const { getCameras, getCameraInfo, getCameraEvents } = require('../services/ivideon');
 const { getMainMenu, getCameraMenu, getDateMenu, getConfirmMenu } = require('../keyboards');
+const videoProcessor = require('../services/videoProcessor');
 
 /**
  * Обработчик команды /start
@@ -129,32 +130,90 @@ async function handleCount(bot, chatId, cameraId, cameraName, date) {
     try {
         logger.info(`🔄 Запуск подсчета: камера=${cameraId}, дата=${date}`);
         
-        await bot.sendMessage(chatId, '⏳ Начинаю подсчет уникальных посетителей...\n\n⏱ Это может занять несколько секунд...');
-        
-        // Получаем данные с камеры
-        const result = await getCameraEvents(cameraId, date);
-        
-        const resultMessage = `📊 *Результаты подсчета*\n\n` +
-            `👥 *Уникальных посетителей:* ${result.uniqueVisitors}\n` +
-            `🚶 *Всего проходов:* ${result.totalPasses}\n` +
-            `⏱ *Среднее время:* ${result.avgDuration} мин\n` +
-            `📈 *Пиковый час:* ${result.peakHour}\n\n` +
-            `📅 *Дата:* ${date}\n` +
-            `📹 *Камера:* ${cameraName}\n\n` +
-            `✅ Подсчет завершен!`;
+        // Отправляем начальное сообщение
+        const progressMsg = await bot.sendMessage(
+            chatId, 
+            '⏳ *Начинаю обработку видео...*\n\n' +
+            '🌐 Инициализация системы... (0%)',
+            { parse_mode: 'Markdown' }
+        );
+
+        // Получаем временной интервал из сессии (по умолчанию весь день)
+        const sessionManager = require('../utils/sessionManager');
+        const session = sessionManager.getData(chatId);
+        const startTime = session.startTime || '00:00';
+        const endTime = session.endTime || '23:59';
+
+        // Callback для обновления прогресса
+        const progressCallback = async (percent, message) => {
+            try {
+                await bot.editMessageText(
+                    `⏳ *Обработка видео...*\n\n📊 ${message} (${percent}%)`,
+                    {
+                        chat_id: chatId,
+                        message_id: progressMsg.message_id,
+                        parse_mode: 'Markdown'
+                    }
+                );
+            } catch (editError) {
+                // Игнорируем ошибки редактирования (например, если сообщение не изменилось)
+            }
+        };
+
+        // Запускаем обработку
+        const result = await videoProcessor.processCamera(
+            cameraId,
+            cameraName,
+            date,
+            startTime,
+            endTime,
+            progressCallback
+        );
+
+        // Удаляем прогресс-сообщение
+        await bot.deleteMessage(chatId, progressMsg.message_id);
+
+        // Формируем детальный отчет
+        const resultMessage = 
+            `📊 *РЕЗУЛЬТАТЫ ПОДСЧЕТА*\n\n` +
+            `📹 *Камера:* ${result.camera.name}\n` +
+            `📅 *Дата:* ${result.date}\n` +
+            `⏰ *Время:* ${result.timeRange}\n\n` +
+            `━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `👥 *Уникальных посетителей:* ${result.results.uniqueVisitors}\n` +
+            `🚶 *Всего проходов:* ${result.results.totalPasses}\n` +
+            `📈 *Максимум одновременно:* ${result.results.maxPeople} чел.\n` +
+            `⏱ *Среднее количество:* ${result.results.avgPeople.toFixed(1)} чел.\n` +
+            `🕐 *Пиковое время:* ${result.results.peakTime}\n\n` +
+            `━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `🤖 *AI ПРОВЕРКА*\n` +
+            `✓ Статус: ${result.ai.verified ? 'Проверено' : 'Не проверено'}\n` +
+            `✓ Уверенность: ${result.ai.confidence}%\n` +
+            `✓ Коррекция: x${result.ai.correctionFactor}\n` +
+            `💡 ${result.ai.notes}\n\n` +
+            `━━━━━━━━━━━━━━━━━━━━━\n\n` +
+            `📝 *ОТЧЕТ AI:*\n${result.report}\n\n` +
+            `✅ *Обработка завершена!*`;
         
         await bot.sendMessage(chatId, resultMessage, {
             parse_mode: 'Markdown',
             ...getMainMenu()
         });
         
-        logger.success(`✅ Подсчет завершен: ${result.uniqueVisitors} посетителей`);
+        logger.success(`✅ Результат отправлен пользователю ${chatId}`);
+
     } catch (error) {
         logger.error('❌ Ошибка при подсчете посетителей', error);
+        
         await bot.sendMessage(
             chatId,
-            '❌ Произошла ошибка при подсчете посетителей. Попробуйте позже.',
-            getMainMenu()
+            `❌ *Ошибка при обработке видео*\n\n` +
+            `Причина: ${error.message}\n\n` +
+            `Попробуйте еще раз или выберите другую камеру/дату.`,
+            {
+                parse_mode: 'Markdown',
+                ...getMainMenu()
+            }
         );
     }
 }

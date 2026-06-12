@@ -1,20 +1,27 @@
 {
-  "name": "ivideon-counter-bot",
-  "version": "1.0.0",
-  "description": "Telegram бот для подсчета уникальных посетителей по камерам Ivideon",
+  "name": "tapo-counter-bot",
+  "version": "2.0.0",
+  "description": "Telegram бот для автоматического подсчета посетителей с камер TAPO через AI и CV",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "test": "node test-local.js"
   },
-  "keywords": ["telegram", "bot", "ivideon", "counter"],
+  "keywords": ["telegram", "bot", "tapo", "counter", "opencv", "ai", "selenium"],
   "author": "",
   "license": "ISC",
   "dependencies": {
     "node-telegram-bot-api": "^0.66.0",
     "dotenv": "^16.4.5",
     "@supabase/supabase-js": "^2.39.7",
-    "axios": "^1.6.7"
+    "axios": "^1.6.7",
+    "selenium-webdriver": "^4.16.0",
+    "opencv4nodejs": "^6.0.0",
+    "@tensorflow/tfjs-node": "^4.15.0",
+    "fluent-ffmpeg": "^2.1.2",
+    "fs-extra": "^11.2.0",
+    "sharp": "^0.33.1"
   },
   "devDependencies": {
     "nodemon": "^3.1.0"

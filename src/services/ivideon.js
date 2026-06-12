@@ -1,17 +1,15 @@
 require('dotenv').config();
 const logger = require('../utils/logger');
+const seleniumDriver = require('./seleniumDriver');
 
-// DEMO MODE - Ivideon не предоставляет публичное REST API
-// Используем имитацию данных для разработки функционала
-const DEMO_MODE = true;
-const IVIDEON_API_TOKEN = process.env.IVIDEON_API_TOKEN;
+// Режим работы: DEMO или REAL (через Selenium)
+const DEMO_MODE = !process.env.TAPO_WEB_LOGIN || !process.env.TAPO_WEB_PASSWORD;
 
-if (!IVIDEON_API_TOKEN || IVIDEON_API_TOKEN === 'your_ivideon_api_token_here') {
-    logger.warn('⚠️  IVIDEON_API_TOKEN не настроен');
+if (DEMO_MODE) {
+    logger.warn('⚠️  TAPO_WEB_LOGIN или TAPO_WEB_PASSWORD не настроены');
     logger.info('📋 Бот работает в DEMO режиме с тестовыми данными');
 } else {
-    logger.info('📋 Бот работает в DEMO режиме (Ivideon API недоступен)');
-    logger.debug('Token найден:', IVIDEON_API_TOKEN.substring(0, 15) + '...');
+    logger.info('📋 Бот работает в REAL режиме через TAPO Cloud + Selenium');
 }
 
 /**
@@ -97,9 +95,17 @@ async function getCameras() {
         return cameras;
     }
     
-    // Реальный API код (когда будет доступен)
-    logger.error('❌ Реальный API Ivideon недоступен');
-    throw new Error('Ivideon API is not available');
+    // Реальный режим через Selenium
+    try {
+        await seleniumDriver.initialize();
+        const cameras = await seleniumDriver.getCameras();
+        logger.success(`✅ Получено камер из TAPO: ${cameras.length}`);
+        return cameras;
+    } catch (error) {
+        logger.error('❌ Ошибка получения камер из TAPO', error);
+        logger.warn('⚠️  Переключаюсь на DEMO режим');
+        return generateDemoCameras();
+    }
 }
 
 /**
@@ -178,25 +184,36 @@ async function getCameraArchive(cameraId, startDate, endDate) {
 }
 
 /**
- * Проверка доступности API
- * @returns {Promise<boolean>} Доступность API
+ * Проверка доступности системы
+ * @returns {Promise<boolean>} Доступность
  */
 async function checkApiConnection() {
     logger.separator();
-    logger.info('🔌 Проверка подключения к Ivideon API...');
+    logger.info('🔌 Проверка подключения к системе камер...');
     
     if (DEMO_MODE) {
         await new Promise(resolve => setTimeout(resolve, 500));
         logger.success('✅ DEMO режим активирован');
-        logger.info('💡 Используются тестовые данные для разработки');
-        logger.warn('⚠️  Для production нужна интеграция с реальным API');
+        logger.info('💡 Используются тестовые данные');
+        logger.warn('⚠️  Настройте TAPO_WEB_LOGIN и TAPO_WEB_PASSWORD для реальной работы');
         logger.separator();
         return true;
     }
     
-    logger.error('❌ Ivideon API недоступен');
-    logger.separator();
-    throw new Error('Ivideon API is not available');
+    // Проверка подключения к TAPO через Selenium
+    try {
+        await seleniumDriver.initialize();
+        await seleniumDriver.login();
+        logger.success('✅ Подключение к TAPO Cloud установлено');
+        logger.info('🚀 Готов к обработке видео');
+        logger.separator();
+        return true;
+    } catch (error) {
+        logger.error('❌ Не удалось подключиться к TAPO', error);
+        logger.warn('⚠️  Работаю в DEMO режиме');
+        logger.separator();
+        return false;
+    }
 }
 
 module.exports = {
